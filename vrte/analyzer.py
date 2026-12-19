@@ -1,6 +1,7 @@
 from pathlib import Path
 from collections import defaultdict
 from decimal import Decimal
+from .vfb_timing import collect_vfb_edges
 import hashlib, json, re, xml.etree.ElementTree as ET
 
 BASE={'boolean':'uint8_t','uint8':'uint8_t','uint16':'uint16_t','uint32':'uint32_t','uint64':'uint64_t','sint8':'int8_t','sint16':'int16_t','sint32':'int32_t','sint64':'int64_t','float32':'float','float64':'double'}
@@ -48,9 +49,26 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     xmls=sorted(ar.rglob('*.arxml')); errors=[]; unv=[]; unsupported=[]
     if any(out==p or p in out.parents or out in p.parents for p in [ar,sr,su] if p): raise Error('Output must be separate from every input directory')
     if not xmls: raise Error('No ARXML found')
-    objects={}; loc={}; paths={}; allxml=[]; duplicates=[]
+    objects={}; loc={}; paths={}; allxml=[]; duplicates=[]; vfb_fragments=[]; vfb_by_path=defaultdict(list); vfb_merges=[]
     def index(e,prefix,file):
         n=name(e); path=prefix+'/'+n if n else prefix
+        if e.tag=='VFB-TIMING' and n:
+            # Modular composition exports may repeat this timing container with
+            # complementary or differently scoped EOCs. Keep each fragment out
+            # of the global object index and interpret its constraints later.
+            signature=arxml_definition(e)
+            prior=vfb_by_path[path]
+            for old_signature,old_file in prior:
+                if old_signature==signature:
+                    duplicates.append({'path':path,'tag':e.tag,'first_file':old_file,
+                                       'duplicate_file':str(file)})
+                    return False
+            if prior:
+                vfb_merges.append({'path':path,'tag':e.tag,'first_file':prior[0][1],
+                                   'fragment_file':str(file)})
+            prior.append((signature,str(file)))
+            vfb_fragments.append((path,e,str(file)))
+            return False
         if n:
             previous=objects.get(path)
             if previous is not None:
@@ -130,20 +148,21 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     used={t for c in comps.values() for t,_ in c['children'].values()}; tops=sorted(set(comps)-used)
     if top: tops=[p for p in comps if p==top or leaf(p)==top]
     if len(tops)!=1: raise Error('Select exactly one top composition: '+str(tops))
-    top=tops[0]; swcs={}; endpoints={}; graph=defaultdict(set); outgoing=defaultdict(set)
+    top=tops[0]; swcs={}; endpoints={}; graph=defaultdict(set); outgoing=defaultdict(set); composition_instances=defaultdict(list); prototype_chains={}
     def connect(a,b,source):
         if a not in endpoints or b not in endpoints: raise Error('Connector endpoint missing '+str((a,b)))
         pa,pb=endpoints[a],endpoints[b]
         if pa['interface']!=pb['interface']: raise Error('Connector interface mismatch '+str((a,b)))
         graph[b].add(a); outgoing[a].add(b)
-    def walk(t,path,ancestry):
+    def walk(t,path,ancestry,chain=()):
         if t in ancestry: raise Error('Recursive composition '+t)
         obj=atomic.get(t) or comps.get(t)
         if not obj: raise Error('Unknown component type '+t)
         for pn,p in obj['ports'].items(): endpoints[path,pn]=p
         if t in atomic:
-            swcs[path]={k:v for k,v in obj.items() if k!='xml'}; swcs[path]['type_ref']=t; return
-        for ch,(ct,_) in obj['children'].items(): walk(ct,path+'/'+ch if path else ch,ancestry+[t])
+            swcs[path]={k:v for k,v in obj.items() if k!='xml'}; swcs[path]['type_ref']=t; prototype_chains[path]=chain; return
+        composition_instances[t].append(path)
+        for ch,(ct,proto_ref) in obj['children'].items(): walk(ct,path+'/'+ch if path else ch,ancestry+[t],chain+(proto_ref,))
         def inner(e):
             ctx=txt(e,'CONTEXT-COMPONENT-REF'); ch=leaf(ctx)
             if ch not in obj['children'] or obj['children'][ch][1]!=ctx: raise Error('Invalid component context '+ctx)
@@ -269,9 +288,11 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     for inst,s in swcs.items():
         for p in s.get('c_files',[])+s.get('h_files',[]):
             s.setdefault('includes',{})[p]=re.findall(r'^\s*#\s*include\s*"([^"]+)"',Path(p).read_text(encoding='utf-8'),re.M)
+    vfb_edges,vfb_warnings,vfb_errors=collect_vfb_edges(vfb_fragments,composition_instances,prototype_chains,runnables)
+    eoc.extend(vfb_edges); unv.extend(vfb_warnings); errors.extend(vfb_errors)
     if su and su.is_dir(): cfiles+=list(map(str,sorted(su.rglob('*.c'))))
     if not swcs or not cfiles: errors.append('No application sources')
     extras=set(map(str,sr.rglob('*.c')))-set(cfiles)
     if extras: errors.append('Unmapped C sources: '+str(sorted(extras)))
-    m={'version':1,'codegen_root':str(root),'arxml_dir':str(ar),'src_dir':str(sr),'shared_util_dir':str(su) if su else None,'fingerprint':fingerprint(root,[ar,sr,su]),'top':top,'swcs':swcs,'runnables':runnables,'signals':signals,'cells':list(cells.values()),'external_inputs':external_inputs,'external_outputs':external_outputs,'type_map':types,'periods_ms':sorted({r['period_ms'] for r in runnables if r['period_ms']}),'unverified':unv,'arxml_duplicates':duplicates,'unsupported_rte':unsupported,'errors':sorted(set(errors)),'eoc':[list(edge) for edge in dict.fromkeys(map(tuple,eoc))],'c_files':sorted(set(cfiles)),'calibration':calibration,'stats':{'arxml_duplicates':len(duplicates),'swcs':len(swcs),'types':len(bytype),'cells':len(cells),'runnables':len(runnables),'rte_calls':dict(counts),'interfaces':len(interfaces),'calibrations':len(calibration)}}
+    m={'version':1,'codegen_root':str(root),'arxml_dir':str(ar),'src_dir':str(sr),'shared_util_dir':str(su) if su else None,'fingerprint':fingerprint(root,[ar,sr,su]),'top':top,'swcs':swcs,'runnables':runnables,'signals':signals,'cells':list(cells.values()),'external_inputs':external_inputs,'external_outputs':external_outputs,'type_map':types,'periods_ms':sorted({r['period_ms'] for r in runnables if r['period_ms']}),'unverified':unv,'arxml_duplicates':duplicates,'arxml_vfb_fragments':vfb_merges,'vfb_eoc_edges':vfb_edges,'unsupported_rte':unsupported,'errors':sorted(set(errors)),'eoc':[list(edge) for edge in dict.fromkeys(map(tuple,eoc))],'c_files':sorted(set(cfiles)),'calibration':calibration,'stats':{'arxml_duplicates':len(duplicates),'vfb_timing_fragments':len(vfb_fragments),'vfb_eoc_edges':len(vfb_edges),'swcs':len(swcs),'types':len(bytype),'cells':len(cells),'runnables':len(runnables),'rte_calls':dict(counts),'interfaces':len(interfaces),'calibrations':len(calibration)}}
     out.mkdir(parents=True,exist_ok=True); dump(out/'manifest.json',m); return m

@@ -20,3 +20,5 @@ Virtual RTE Studio v0.1.2 packaging: Windows EXE build and frozen smoke test con
 
 Virtual RTE Studio v0.1.2 Windows CI: source regression, frozen GUI/native demo, JSON/Excel smoke and artifact upload PASS (run 50446966803).
 v0.1.3: repository cleanup and versioned release publishing; check the corresponding Actions run for new results.
+
+v0.1.4: VFB timing fragment and scoped successor regression cases added; inspect the Windows Actions run for actual results. Real customer ARXML not provided, no claim of verification against it.

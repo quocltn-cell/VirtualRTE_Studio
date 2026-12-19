@@ -89,3 +89,71 @@ def test_split_package(sample):
     fragment=ET.fromstring('<AUTOSAR xmlns="http://autosar.org/schema/r4.0"><AR-PACKAGES><AR-PACKAGE><SHORT-NAME>Demo</SHORT-NAME><ELEMENTS/></AR-PACKAGE></AR-PACKAGES></AUTOSAR>')
     fragment.find('.//a:ELEMENTS',ns).append(consumer);ET.ElementTree(fragment).write(r/'arxml/fragment.arxml')
     m=analyze(r,o);assert len(m['swcs'])==3;assert len(m['cells'])==4;assert not m['errors'];assert not m['arxml_duplicates']
+
+def vfb_xml(base, nodes):
+    def node(n, component, runnable, successors):
+        succ=''.join(f'<SUCCESSOR-REF>/Timing/CVC_Architecture_timing/EOC/{s}</SUCCESSOR-REF>' for s in successors)
+        return (f'<EOC-EXECUTABLE-ENTITY-REF><SHORT-NAME>{n}</SHORT-NAME>'
+                f'<COMPONENT-IREF><TARGET-COMPONENT-REF>{component}</TARGET-COMPONENT-REF></COMPONENT-IREF>'
+                f'<EXECUTABLE-REF>{runnable}</EXECUTABLE-REF><SUCCESSOR-REFS>{succ}</SUCCESSOR-REFS>'
+                '</EOC-EXECUTABLE-ENTITY-REF>')
+    return ('<AUTOSAR xmlns="http://autosar.org/schema/r4.0"><AR-PACKAGES><AR-PACKAGE>'
+            '<SHORT-NAME>Timing</SHORT-NAME><ELEMENTS><VFB-TIMING>'
+            '<SHORT-NAME>CVC_Architecture_timing</SHORT-NAME><TIMING-REQUIREMENTS>'
+            '<EXECUTION-ORDER-CONSTRAINT><SHORT-NAME>EOC</SHORT-NAME>'
+            f'<BASE-COMPOSITION-REF>{base}</BASE-COMPOSITION-REF><ORDERED-ELEMENTS>'
+            +''.join(node(*x) for x in nodes)+
+            '</ORDERED-ELEMENTS></EXECUTION-ORDER-CONSTRAINT></TIMING-REQUIREMENTS>'
+            f'<COMPONENT-REF>{base}</COMPONENT-REF></VFB-TIMING></ELEMENTS></AR-PACKAGE></AR-PACKAGES></AUTOSAR>')
+
+def test_vfb_fragments(sample):
+    r,o=sample
+    prod=('P','/Demo/Inner/Prod','/Demo/Producer/IB/Run',['C'])
+    cons=('C','/Demo/Top/Cons','/Demo/Consumer/IB/Run',['O'])
+    obs=('O','/Demo/Top/Obs','/Demo/Observer/IB/Run',[])
+    first=r/'arxml/Body_Integration_timing.arxml'
+    second=r/'arxml/CVC_Architecture_timing.arxml'
+    first.write_text(vfb_xml('/Demo/Top',[prod,cons]))
+    second.write_text(vfb_xml('/Demo/Top',[cons,obs]))
+    snapshots=[p.read_bytes() for p in (first,second)]
+    m=analyze(r,o)
+    assert not m['errors']
+    assert len(m['arxml_vfb_fragments'])==1
+    assert m['vfb_eoc_edges']==[['Sub/Prod:Run','Cons:Run'],['Cons:Run','Obs:Run']]
+    assert not [x for x in m['unverified'] if x['category']=='VFB timing']
+    assert [p.read_bytes() for p in (first,second)]==snapshots
+    generate(o);build(o,log=lambda _:None)
+    assert run_test(o,json.loads((DEMO/'testcases.json').read_text())[0])['status']=='PASS'
+
+def test_vfb_different_composition_scopes(sample):
+    r,o=sample
+    (r/'arxml/a.arxml').write_text(vfb_xml('/Demo/Inner',[('P','/Demo/Inner/Prod','/Demo/Producer/IB/Run',[])]))
+    (r/'arxml/b.arxml').write_text(vfb_xml('/Demo/Top',[('P','/Demo/Top/Cons','/Demo/Consumer/IB/Run',[])]))
+    m=analyze(r,o)
+    assert len(m['arxml_vfb_fragments'])==1
+    assert not m['errors']
+    assert not [x for x in m['unverified'] if x['category']=='VFB timing']
+    assert not m['vfb_eoc_edges']
+
+def test_vfb_conflicting_mapping(sample):
+    r,o=sample
+    (r/'arxml/a.arxml').write_text(vfb_xml('/Demo/Top',[('P','/Demo/Inner/Prod','/Demo/Producer/IB/Run',[])]))
+    (r/'arxml/b.arxml').write_text(vfb_xml('/Demo/Top',[('P','/Demo/Top/Cons','/Demo/Consumer/IB/Run',[])]))
+    m=analyze(r,o)
+    assert any('Conflicting VFB executable mapping' in x for x in m['errors'])
+    with pytest.raises(Error,match='Conflicting VFB executable mapping'):generate(o)
+
+def test_vfb_unresolved_successor(sample):
+    r,o=sample
+    (r/'arxml/a.arxml').write_text(vfb_xml('/Demo/Top',[('P','/Demo/Inner/Prod','/Demo/Producer/IB/Run',['Missing'])]))
+    m=analyze(r,o)
+    assert not m['vfb_eoc_edges']
+    assert any('Successor reference unresolved' in x['reason'] for x in m['unverified'])
+
+def test_vfb_cycle(sample):
+    r,o=sample
+    (r/'arxml/a.arxml').write_text(vfb_xml('/Demo/Top',[('P','/Demo/Inner/Prod','/Demo/Producer/IB/Run',['C'])]))
+    (r/'arxml/b.arxml').write_text(vfb_xml('/Demo/Top',[('C','/Demo/Top/Cons','/Demo/Consumer/IB/Run',['P'])]))
+    m=analyze(r,o)
+    assert len(m['vfb_eoc_edges'])==2
+    with pytest.raises(Error,match='Cyclic EOC'):generate(o)

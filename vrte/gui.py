@@ -86,7 +86,9 @@ class Window(QMainWindow):
                 log('Analyzing ARXML and C sources…');m=analyze(f['root'] or '',out,f['arxml'],f['src'],f['shared'],f['top']);log(json.dumps(m['stats'],indent=2));
                 for d in m.get('arxml_duplicates',[]):
                     log(f"ARXML duplicate ignored: {d['path']} ({d['tag']})\n  Kept: {d['first_file']}\n  Duplicate: {d['duplicate_file']}")
-                for u in m['unverified']:log('UNVERIFIED '+u['subject']+' — '+u['reason'])
+                for d in m.get('arxml_vfb_fragments',[]):
+                    log(f"VFB timing fragment retained: {d['path']}\n  First: {d['first_file']}\n  Fragment: {d['fragment_file']}")
+                for u in m['unverified']:log('UNVERIFIED '+u['subject']+' — '+u['reason']+' | '+u.get('detail',''))
                 validate(m)
             if stage in ('generate','all'):
                 log('Generating Virtual RTE and scheduler…');
