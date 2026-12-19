@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local build and test outputs
+build/
+demo_output/
+*.exe
+*.obj
+*.o
+*.pdb
+CMakeCache.txt
+CMakeFiles/
+
+# Local IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

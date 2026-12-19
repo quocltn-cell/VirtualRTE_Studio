@@ -1,0 +1,36 @@
+[
+  {
+    "test_id": "Fanout_and_self_loop",
+    "initial_conditions": {
+      "EXT_Input.Input.Value": 3
+    },
+    "sequence": [
+      {
+        "time_ms": 10,
+        "signal": "EXT_Input.Input.Value",
+        "value": 2
+      }
+    ],
+    "expectations": [
+      {
+        "time_ms": 0,
+        "signal": "Cons.Result.Value",
+        "value": 6
+      },
+      {
+        "time_ms": 10,
+        "signal": "Cons.Result.Value",
+        "value": 10
+      },
+      {
+        "time_ms": 20,
+        "signal": "Obs.Result.Value",
+        "value": 8
+      }
+    ],
+    "watch": [
+      "Sub/Prod.Feedback.Value"
+    ],
+    "simulation_duration_ms": 20
+  }
+]
