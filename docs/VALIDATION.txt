@@ -17,3 +17,6 @@ GUI: compileall only (PySide6 not installed)
 Real VCU codegen, Windows/MSVC, repeated-instance isolation, Simulink baseline: NOT VERIFIED / not implemented where noted in README.
 
 Virtual RTE Studio v0.1.2 packaging: Windows EXE build and frozen smoke test configured; actual outcome must be checked in GitHub Actions. Prior Linux results above refer to v0.1.1. Real VCU codegen remains unverified.
+
+Virtual RTE Studio v0.1.2 Windows CI: source regression, frozen GUI/native demo, JSON/Excel smoke and artifact upload PASS (run 50446966803).
+v0.1.3: repository cleanup and versioned release publishing; check the corresponding Actions run for new results.

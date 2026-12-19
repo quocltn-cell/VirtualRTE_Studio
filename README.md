@@ -1,28 +1,32 @@
-# Virtual RTE Studio — v0.1.2
+# Virtual RTE Studio — v0.1.3
 
 Desktop prototype of the VCU AUTOSAR virtual RTE and software integration test framework. The application C sources are read-only inputs; all generated artifacts go to a separate output directory. No MATLAB executable is used.
 
-## Windows executable (64-bit)
+## Download and run (Windows x64)
 
-Download the `VirtualRTE_Studio-Windows-x64` artifact from a successful [Windows EXE build](https://github.com/quocltn-cell/VirtualRTE_Studio/actions/workflows/windows-exe.yml), extract it, and double-click `VirtualRTE_Studio.exe`. Python, PySide6, NumPy and openpyxl are bundled. No Python installation or internet is required to open the packaged application. The first start can be slower while the one-file executable extracts its libraries. CMake and a supported C compiler (Visual Studio 2022 C++ Desktop workload recommended) are still needed to generate/build the native VCU runtime. Demo files are included next to the EXE in the CI artifact. The EXE is not code-signed.
+**Do not use Code → Download ZIP to install the application.** That downloads source code only.
 
-To build the EXE yourself on Windows x64, install 64-bit Python 3.12 with the Python launcher and run `Build_EXE.bat` from the repository. It uses an isolated `.venv-build`, installs the packaging requirements, and writes `dist/VirtualRTE_Studio.exe`. Source-mode `Launch.bat` remains available. The CI workflow runs a source regression suite and a frozen smoke test (Qt window, bundled Harness.c, native demo compile and JSON/Excel testcase) before uploading the executable. See the individual Actions run for actual results.
+1. Open [GitHub Releases](https://github.com/quocltn-cell/VirtualRTE_Studio/releases/latest).
+2. Download **VirtualRTE_Studio.exe** from Assets. For the sample codegen and testcases, optionally download **VirtualRTE_Studio-demo.zip**.
+3. Double-click the EXE. Python, Qt, NumPy and openpyxl are bundled; no Python installation or BAT file is required. The first launch may take longer while the EXE extracts its libraries. The EXE is unsigned.
+4. Install CMake and a supported C compiler (Visual Studio 2022 C++ Desktop workload recommended) to compile the user's native VCU runtime. These are not needed merely to open the app.
 
-## Start on Windows (source mode)
+The Windows workflow builds and tests the executable on every main commit. A new application version is published to Releases only after source regression and frozen GUI/native demo smoke tests pass. A build with an already published version retains the existing release. See [Actions](https://github.com/quocltn-cell/VirtualRTE_Studio/actions/workflows/windows-exe.yml) for build status. If the newest release is not available, use the latest successful build artifact.
 
-1. Install Python 3.11 or 3.12 (enable the Python launcher), CMake and Visual Studio 2022 / Build Tools with the **Desktop development with C++** workload, including Windows SDK. CMake can also use GCC/Clang with a configured environment.
-2. Extract this ZIP to a writable folder, e.g. `C:\Tools\VirtualRTE_Studio`.
-3. Double-click `Launch.bat`. On first start it creates a virtual environment and downloads dependencies. Internet access is needed for this first installation only.
-4. In **Setting**, select a codegen root and an independent output folder. For the included demo use `demo\codegen` and `demo_output` (a sibling, NOT inside codegen). Optional path overrides are provided for ARXML, C sources, shared utilities and top composition.
-5. Press **Rebuild all** (Analyze → Generate → Build clean). Read the build log and verify the manifest/schedule. A missing or unresolved required dependency blocks the pipeline.
-6. Add `demo\testcases.xlsx`, `demo\common.xlsx` to their separate lists, and `demo\parameters.m` as parameter file. Click **Reload Testcase**, tick cases, **Import checked cases**. Or use **Load JSON cases** and select `demo\testcases.json`.
-7. In **Run Test**, select cases and click **Run Test**. Open **Data** for a trace or **Gen Report** for HTML results. For debugging use **Debug Selected** to export a replay script, open the executable in Visual Studio and set the script path as the command argument. For direct stimulation use **Signals** to select, Set/Force/Release, Watch, Step and Run.
+## Use the tool
+
+1. In **Setting**, select a codegen root and an independent output folder. For the optional demo, extract its ZIP and use `demo/codegen` and `demo_output` (a sibling, NOT inside codegen).
+2. Press **Rebuild all** (Analyze → Generate → Build clean). Read the build log and verify the manifest/schedule.
+3. Add `demo/testcases.xlsx`, `demo/common.xlsx` to their separate lists, and `demo/parameters.m` as parameter file. Click **Reload Testcase**, tick cases, **Import checked cases**. Or load `demo/testcases.json`.
+4. In **Run Test**, select cases and click **Run Test**. Open **Data** for traces or **Gen Report** for HTML results. **Debug Selected** exports a replay script for Visual Studio. **Signals** supports Set/Force/Release, Watch, Step and Run.
+
+Developer instructions for running from source and packaging locally are in [packaging/README.md](packaging/README.md). End users do not need those files.
 
 UI style: light navy/teal, resizable panes, color-coded test outcomes, virtualized searchable cell table, trace plot and shared cursor. Long build/import/test operations use a worker thread. Live stepping uses synchronous IPC per sample (can block on a slow or hung executable); no automatic debugger attachment or cancellation is included.
 
 ## CLI (no GUI required)
 
-From the extracted folder:
+From the source repository root (developer use only):
 
 ```powershell
 py -3 -m venv .venv
@@ -48,7 +52,7 @@ Linux: replace the Python executable with `python3`, install `openpyxl`, CMake a
 
 ## Verification and scope
 
-Tested in Linux with GCC 14.2, CMake, Python and openpyxl on the included synthetic project: nested compositions, fan-out, self-loop, prefix collisions between SWCs, Rte_Read/Write/IRead, t=0, 10/20 ms multi-rate, Excel delta timing and initial macro, parameter mapping, JSON, FAIL detection, force/release, range checks, unsupported RTE and missing connection rejection, stale fingerprint and missing macro. `4 passed` regression tests. This is not a verification against real VCU codegen.
+Tested in Linux with GCC 14.2, CMake, Python and openpyxl on the included synthetic project: nested compositions, fan-out, self-loop, prefix collisions between SWCs, Rte_Read/Write/IRead, t=0, 10/20 ms multi-rate, Excel delta timing and initial macro, parameter mapping, JSON, FAIL detection, force/release, range checks, unsupported RTE and missing connection rejection, stale fingerprint and missing macro. The v0.1.1 regression suite passed 10 tests; v0.1.2 Windows CI also completed the source and frozen smoke tests. This is not a verification against real VCU codegen.
 
 ### Important limitations / design decisions
 
@@ -57,6 +61,6 @@ Tested in Linux with GCC 14.2, CMake, Python and openpyxl on the included synthe
 - **ARXML duplicates (v0.1.1):** split AR-PACKAGE fragments share one logical index. Identical named definitions (including timing, datatypes and SWCs) are retained once, ignoring XML formatting and generated UUID attributes only. Child order, other attributes and values must match. Conflicting definitions or object types stop analysis with both source paths; arbitrary non-identical timing fragments are not merged. Deduplicated definitions and both source files appear in the manifest and build log. Source ARXML files remain unchanged.
 - **Failure policy:** unresolved calls, unsupported APIs, malformed or mismatched connectors, and any *used* unverified cell block generation. This is deliberately stricter than allowing some builds with unresolved active ports. Unused unverified ports are reported and cannot be addressed by tests. No name-based connectivity is created. Source changes invalidate generation/build/test. Analysis is conservative and may reject unsupported ARXML variants or datatypes; scalar RTE only (array and structure declarations can be generated, aggregate RTE calls and aggregate text cell I/O are not implemented). C scanner is lexical, not a full compiler frontend; inspect real codegen for macro-expanded calls and alternate function signatures. Source-only C folders follow `<SWC>_autosar_rtw` convention.
 - **Timing:** integer-microsecond scheduler. Excel/JSON events must align exactly to the GCD tick; no silent rounding. At each sample injections are applied before execution, then expectations are sampled. Testcase processes are independent; harness `reset` clears RTE state and invokes init but cannot generically reset arbitrary application globals inside a long-lived process. Live Reset restarts process. For text values only numeric and boolean signals are supported by the scalar runtime.
-- **Toolchain/UI:** no Windows or PySide6 runtime available in the build environment; GUI syntax checked but visual behavior and MSVC build not verified. Windows uses CMake auto-discovery of Visual Studio rather than explicit vcvars64 invocation. A one-file Windows EXE build is configured in v0.1.2; check its CI status for actual Windows test results. No MSI installer or signing certificate is supplied. C executable is compiled locally from user codegen, not from this ZIP alone.
+- **Toolchain/UI:** Windows CI passed the synthetic GUI/native demo smoke test in v0.1.2; real VCU codegen and broader interactive GUI behavior remain unverified. Windows uses CMake auto-discovery of Visual Studio rather than explicit vcvars64 invocation. One-file Windows EXE builds and versioned Releases are configured; check the current CI status for the latest results. No MSI installer or signing certificate is supplied. C executable is compiled locally from user codegen, not from this ZIP alone.
 - **AC-13:** no Simulink baseline supplied, so no claim of equivalence. No baseline diff workflow implemented. Do not treat a synthetic PASS as model acceptance.
 - No project persistence yet; select inputs after restarting. The harness protocol implements trace streaming to a CSV opened before samples, not retroactive export of prior samples. The implementation is a starting point for real-project integration, not production-certified software.

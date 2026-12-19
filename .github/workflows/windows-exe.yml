@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build and release Windows EXE
 on:
   push:
     branches: [main]
@@ -9,20 +9,29 @@ jobs:
   windows-x64:
     runs-on: windows-2022
     timeout-minutes: 25
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           architecture: x64
+      - name: Read application version
+        id: version
+        shell: pwsh
+        run: |
+          $v = python -c "from vrte import __version__; print(__version__)"
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          "version=$v" >> $env:GITHUB_OUTPUT
       - name: Install dependencies
-        run: python -m pip install -r requirements-build.txt
+        run: python -m pip install -r packaging/requirements-build.txt
       - name: Source regression tests
         run: python -m pytest -q tests/test_pipeline.py
       - name: Build portable EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name VirtualRTE_Studio --add-data "vrte/Harness.c;vrte" --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide2 run_studio.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name VirtualRTE_Studio --paths . --add-data "vrte/Harness.c;vrte" --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide2 packaging/run_studio.py
       - name: Frozen smoke test
         shell: pwsh
         run: |
@@ -44,3 +53,40 @@ jobs:
           path: package/
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    needs: windows-x64
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ needs.windows-x64.outputs.version }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: VirtualRTE_Studio-Windows-x64
+          path: package
+      - name: Publish verified portable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.windows-x64.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Version $tag already published; keeping existing release."
+            exit 0
+          fi
+          cd package
+          test -s VirtualRTE_Studio.exe
+          grep -q '^PASS:' exe-smoke.txt
+          zip -qr VirtualRTE_Studio-demo.zip demo README.md LICENSE
+          sha256sum VirtualRTE_Studio.exe VirtualRTE_Studio-demo.zip > SHA256SUMS.txt
+          gh release create "$tag" VirtualRTE_Studio.exe VirtualRTE_Studio-demo.zip SHA256SUMS.txt exe-smoke.txt \
+            --repo "$GH_REPO" --target "$GITHUB_SHA" --title "Virtual RTE Studio $tag" \
+            --notes "Windows x64 portable EXE. No Python installation or BAT file needed. Source regression and frozen synthetic demo smoke tests passed. CMake and a C compiler are required for native codegen builds. Unsigned executable." --latest
