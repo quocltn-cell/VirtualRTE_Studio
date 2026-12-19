@@ -20,3 +20,8 @@ CMakeFiles/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Executable packaging
+.venv-build/
+dist/
+*.spec

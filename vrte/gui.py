@@ -28,7 +28,7 @@ class Cells(QAbstractTableModel):
         if role==Qt.ForegroundRole and index.column()==5:return QColor('#b42318' if c['unverified'] else '#087f85')
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__();self.setWindowTitle('Virtual RTE Studio | VCU Integration Testing');self.resize(1380,850);self.cases=[];self.results=[];self.worker=None;self.live=None;self.live_watch=[];self.live_data={};self.fields={};self.actions=[]
+        super().__init__();self.setWindowTitle('Virtual RTE Studio v0.1.2 | VCU Integration Testing');self.resize(1380,850);self.cases=[];self.results=[];self.worker=None;self.live=None;self.live_watch=[];self.live_data={};self.fields={};self.actions=[]
         central=QWidget();self.setCentralWidget(central);v=QVBoxLayout(central);v.setContentsMargins(18,14,18,12);v.setSpacing(10)
         head=QHBoxLayout();brand=QLabel('Virtual RTE Studio');brand.setObjectName('brand');head.addWidget(brand);head.addStretch();self.state=QLabel('●  Ready');head.addWidget(self.state);self.elapsed=QLabel('00:00:00');head.addWidget(self.elapsed);v.addLayout(head);sub=QLabel('AUTOSAR software integration  /  native C runtime  /  MATLAB-free execution');sub.setObjectName('sub');v.addWidget(sub)
         self.summary=QLabel('SWCs —     •     Runnables —     •     Cells —     •     Unverified —');v.addWidget(self.summary);self.tabs=QTabWidget();v.addWidget(self.tabs,1)

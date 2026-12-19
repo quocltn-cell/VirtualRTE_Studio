@@ -2,6 +2,7 @@ from pathlib import Path
 from collections import defaultdict
 from decimal import Decimal
 import json, re, math, subprocess, csv, tempfile, os, time
+from .process import external_popen
 from .analyzer import Error, dump
 from .generator import load, validate
 
@@ -123,7 +124,7 @@ def executable(out):
     return exe,m,json.loads((out/'schedule_resolved.json').read_text())['tick_us']
 
 class Session:
-    def __init__(self,exe,cwd=None):self.p=subprocess.Popen([str(exe)],cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+    def __init__(self,exe,cwd=None):self.p=external_popen([str(exe)],cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
     def command(self,c):
         if '\n' in c or '\r' in c:raise Error('Invalid command')
         if self.p.poll() is not None:raise Error('Executable stopped')

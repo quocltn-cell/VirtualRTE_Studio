@@ -15,3 +15,5 @@ Regression: 10 passed
   test_split_package: distinct package fragments indexed together
 GUI: compileall only (PySide6 not installed)
 Real VCU codegen, Windows/MSVC, repeated-instance isolation, Simulink baseline: NOT VERIFIED / not implemented where noted in README.
+
+Virtual RTE Studio v0.1.2 packaging: Windows EXE build and frozen smoke test configured; actual outcome must be checked in GitHub Actions. Prior Linux results above refer to v0.1.1. Real VCU codegen remains unverified.

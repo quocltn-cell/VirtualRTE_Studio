@@ -4,6 +4,7 @@ from math import gcd
 from functools import reduce
 import json, re, subprocess, shutil, os, difflib
 from .analyzer import Error, BASE, ident, fingerprint, dump
+from .process import external_popen
 
 def load(out): return json.loads((Path(out)/'manifest.json').read_text(encoding='utf-8'))
 def validate(m):
@@ -167,7 +168,7 @@ def build(out,clean=True,log=print,config='Debug'):
             for p in Path(root,'Microsoft Visual Studio').glob('*/*/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'): cmake=str(p); break
     if not cmake: raise Error('Install CMake and a C compiler (Visual Studio C++ Desktop workload recommended).')
     for cmd in [[cmake,'-S',str(g),'-B',str(b),'-DCMAKE_BUILD_TYPE='+config],[cmake,'--build',str(b),'--config',config,'--parallel']]:
-        log(' '.join(cmd)); p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
+        log(' '.join(cmd)); p=external_popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
         for line in p.stdout: log(line.rstrip())
         if p.wait(): raise Error('CMake failed; see build log')
     matches=list((b/'bin').rglob('VCU_Test.exe' if os.name=='nt' else 'VCU_Test'))
