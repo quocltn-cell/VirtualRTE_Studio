@@ -1,0 +1,58 @@
+name: Mirror verified EXE to Code
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mirror-exe.yml'
+  workflow_run:
+    workflows: ['Build and release Windows EXE']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: mirror-verified-windows-exe
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify and mirror published binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^__version__ = "\([0-9][0-9.]*\)"$/\1/p' vrte/__init__.py)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if ! gh release view "$tag" --repo "$GH_REPO" >/dev/null; then
+            echo "Release $tag not yet available; the build completion workflow will retry."
+            exit 0
+          fi
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$tag" --repo "$GH_REPO" --dir "$tmp" --pattern VirtualRTE_Studio.exe --pattern SHA256SUMS.txt
+          (
+            cd "$tmp"
+            grep -E '^[0-9a-f]{64}  VirtualRTE_Studio\.exe$' SHA256SUMS.txt | sha256sum -c -
+            test "$(stat -c %s VirtualRTE_Studio.exe)" -lt 104857600
+            test "$(head -c 2 VirtualRTE_Studio.exe)" = MZ
+          )
+          cp "$tmp/VirtualRTE_Studio.exe" VirtualRTE_Studio.exe
+          git add -- VirtualRTE_Studio.exe
+          if git diff --cached --quiet; then
+            echo "Verified EXE already present."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "chore: mirror verified Windows EXE $tag [skip ci]"
+          git push origin HEAD:main

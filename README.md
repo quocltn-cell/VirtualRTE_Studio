@@ -4,14 +4,14 @@ Desktop prototype of the VCU AUTOSAR virtual RTE and software integration test f
 
 ## Download and run (Windows x64)
 
-**Do not use Code → Download ZIP to install the application.** That downloads source code only.
+**The portable executable is mirrored at the repository root after a verified release.** On the Code tab, open `VirtualRTE_Studio.exe` and select Download raw file, or use Code → Download ZIP to obtain source and the executable together. If a new build is pending, the last verified executable may still be present; check Releases for the version.
 
-1. Open [GitHub Releases](https://github.com/quocltn-cell/VirtualRTE_Studio/releases/latest).
-2. Download **VirtualRTE_Studio.exe** from Assets. For the sample codegen and testcases, optionally download **VirtualRTE_Studio-demo.zip**.
+1. Download [VirtualRTE_Studio.exe](https://github.com/quocltn-cell/VirtualRTE_Studio/raw/refs/heads/main/VirtualRTE_Studio.exe) from the Code tab, or open [GitHub Releases](https://github.com/quocltn-cell/VirtualRTE_Studio/releases/latest).
+2. If using Releases, download **VirtualRTE_Studio.exe** from Assets. For the sample codegen and testcases, use the source repository's `demo/` folder or download **VirtualRTE_Studio-demo.zip**.
 3. Double-click the EXE. Python, Qt, NumPy and openpyxl are bundled; no Python installation or BAT file is required. The first launch may take longer while the EXE extracts its libraries. The EXE is unsigned.
 4. Install CMake and a supported C compiler (Visual Studio 2022 C++ Desktop workload recommended) to compile the user's native VCU runtime. These are not needed merely to open the app.
 
-The Windows workflow builds and tests the executable on every main commit. A new application version is published to Releases only after source regression and frozen GUI/native demo smoke tests pass. A build with an already published version retains the existing release. See [Actions](https://github.com/quocltn-cell/VirtualRTE_Studio/actions/workflows/windows-exe.yml) for build status. If the newest release is not available, use the latest successful build artifact.
+The Windows workflow builds and tests the executable on every main commit. A new application version is published to Releases only after source regression and frozen GUI/native demo smoke tests pass. A build with an already published version retains the existing release. A separate workflow verifies the published EXE SHA-256 and mirrors it into the root of main without rebuilding or rewriting history. See [Actions](https://github.com/quocltn-cell/VirtualRTE_Studio/actions/workflows/windows-exe.yml) for build status. If the newest release is not available, use the latest successful build artifact.
 
 ## Use the tool
 

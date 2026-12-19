@@ -9,6 +9,7 @@ venv/
 build/
 demo_output/
 *.exe
+!/VirtualRTE_Studio.exe
 *.obj
 *.o
 *.pdb
