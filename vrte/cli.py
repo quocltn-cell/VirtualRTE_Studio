@@ -14,6 +14,8 @@ def main():
     try:
         if a.action=='analyze':
             m=analyze(a.codegen,out,a.arxml,a.src,a.shared,a.top);print(json.dumps(m['stats'],indent=2));print('Unverified:',len(m['unverified']));
+            for d in m.get('arxml_duplicates',[]):
+                print(f"ARXML duplicate ignored: {d['path']} ({d['tag']})\n  Kept: {d['first_file']}\n  Duplicate: {d['duplicate_file']}")
             if m['unsupported_rte']:print(m['unsupported_rte'],file=sys.stderr);return 3
             validate(m)
         elif a.action=='generate':print('\n'.join(generate(out)))

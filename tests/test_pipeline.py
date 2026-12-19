@@ -36,3 +36,56 @@ def test_missing_connector(sample):
 def test_missing_macro(sample):
     r,o=sample;m=analyze(r,o)
     with pytest.raises(Error,match='Missing/recursive macro'):import_excel(m,[DEMO/'testcases.xlsx'])
+
+def test_duplicate_full_arxml(sample):
+    r,o=sample;original=r/'arxml/demo.arxml';copy=r/'arxml/duplicate.arxml'
+    baseline=analyze(r,o)
+    copy.write_bytes(original.read_bytes())
+    m=analyze(r,o)
+    assert m['stats']['arxml_duplicates']>0
+    for k in ('swcs','cells','runnables','signals','eoc','errors','unsupported_rte'):
+        assert m[k]==baseline[k]
+    assert copy.read_bytes()==original.read_bytes()
+    assert all(d['first_file']==str(original) and d['duplicate_file']==str(copy) for d in m['arxml_duplicates'])
+    generate(o);build(o,log=lambda _:None)
+    assert run_test(o,json.loads((DEMO/'testcases.json').read_text())[0])['status']=='PASS'
+
+def timing_xml(body,uuid='first'):
+    return ('<AUTOSAR xmlns="http://autosar.org/schema/r4.0"><AR-PACKAGES>'
+            '<AR-PACKAGE><SHORT-NAME>Timing</SHORT-NAME><ELEMENTS>'
+            f'<SW-COMPONENT-TIMING UUID="{uuid}"><SHORT-NAME>CVC_Architecture_timing</SHORT-NAME>'
+            f'{body}</SW-COMPONENT-TIMING></ELEMENTS></AR-PACKAGE></AR-PACKAGES></AUTOSAR>')
+
+def test_duplicate_timing_uuid_format(sample):
+    r,o=sample;first=r/'arxml/timing_a.arxml';second=r/'arxml/timing_b.arxml'
+    first.write_text(timing_xml('<CATEGORY>TEST</CATEGORY>'))
+    second.write_text(timing_xml('\n  <CATEGORY> TEST </CATEGORY>\n',uuid='second'))
+    m=analyze(r,o)
+    assert m['arxml_duplicates']==[{'path':'/Timing/CVC_Architecture_timing','tag':'SW-COMPONENT-TIMING','first_file':str(first),'duplicate_file':str(second)}]
+    assert m['stats']['arxml_duplicates']==1
+    assert json.loads((o/'manifest.json').read_text())['arxml_duplicates']==m['arxml_duplicates']
+
+@pytest.mark.parametrize('body', ['<CATEGORY>OTHER</CATEGORY>', '<CATEGORY DEST="DIFFERENT">TEST</CATEGORY>'])
+def test_conflicting_timing(sample,body):
+    r,o=sample;first=r/'arxml/timing_a.arxml';second=r/'arxml/timing_b.arxml'
+    first.write_text(timing_xml('<CATEGORY>TEST</CATEGORY>'))
+    second.write_text(timing_xml(body))
+    with pytest.raises(Error,match='Conflicting ARXML path /Timing/CVC_Architecture_timing') as ex:analyze(r,o)
+    assert str(first) in str(ex.value) and str(second) in str(ex.value)
+    assert 'different SW-COMPONENT-TIMING definitions' in str(ex.value)
+
+def test_conflicting_object_type(sample):
+    r,o=sample;first=r/'arxml/timing_a.arxml';second=r/'arxml/timing_b.arxml'
+    first.write_text(timing_xml('<CATEGORY>TEST</CATEGORY>'))
+    second.write_text(timing_xml('<CATEGORY>TEST</CATEGORY>').replace('SW-COMPONENT-TIMING','SYSTEM-TIMING'))
+    with pytest.raises(Error,match='object type mismatch') as ex:analyze(r,o)
+    assert str(first) in str(ex.value) and str(second) in str(ex.value)
+
+def test_split_package(sample):
+    import xml.etree.ElementTree as ET
+    r,o=sample;p=r/'arxml/demo.arxml';tree=ET.parse(p);ns={'a':'http://autosar.org/schema/r4.0'}
+    elems=tree.find('.//a:ELEMENTS',ns);consumer=next(e for e in elems if e.findtext('a:SHORT-NAME',namespaces=ns)=='Consumer')
+    elems.remove(consumer);tree.write(p)
+    fragment=ET.fromstring('<AUTOSAR xmlns="http://autosar.org/schema/r4.0"><AR-PACKAGES><AR-PACKAGE><SHORT-NAME>Demo</SHORT-NAME><ELEMENTS/></AR-PACKAGE></AR-PACKAGES></AUTOSAR>')
+    fragment.find('.//a:ELEMENTS',ns).append(consumer);ET.ElementTree(fragment).write(r/'arxml/fragment.arxml')
+    m=analyze(r,o);assert len(m['swcs'])==3;assert len(m['cells'])==4;assert not m['errors'];assert not m['arxml_duplicates']

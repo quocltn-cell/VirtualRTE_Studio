@@ -1,12 +1,17 @@
-Virtual RTE Studio v0.1.0 — synthetic validation
+Virtual RTE Studio v0.1.1 — synthetic validation
 Environment: Linux, GCC 14.2, CMake, Python, openpyxl
 Build: PASS (native executable linked)
 JSON: Fanout_and_self_loop PASS
 Excel: Excel_Fanout PASS
-Regression: 4 passed
+Regression: 10 passed
   test_pipeline: compile, nested topology, 3 readers sharing one cell, t=0, 10/20ms, trace, JSON/Excel, FAIL detection, force/range, stale fingerprint
   test_unsupported: blocked
   test_missing_connector: blocked
   test_missing_macro: blocked
+  test_duplicate_full_arxml: topology unchanged; native build and JSON case PASS
+  test_duplicate_timing_uuid_format: equivalent timing deduplicated; manifest provenance retained
+  test_conflicting_timing (2 cases): value and attribute conflicts blocked with both paths
+  test_conflicting_object_type: blocked with both paths
+  test_split_package: distinct package fragments indexed together
 GUI: compileall only (PySide6 not installed)
 Real VCU codegen, Windows/MSVC, repeated-instance isolation, Simulink baseline: NOT VERIFIED / not implemented where noted in README.

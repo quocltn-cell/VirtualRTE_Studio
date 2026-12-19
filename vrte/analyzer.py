@@ -10,6 +10,16 @@ def txt(e,p): return (e.findtext(p) or '').strip()
 def ref(e,p): return txt(e,p)
 def leaf(s): return s.rsplit('/',1)[-1]
 def name(e): return txt(e,'SHORT-NAME')
+
+def arxml_definition(e):
+    """Conservative structural equality: ignore formatting and generated UUIDs only.
+
+    Child order, other attributes (including DEST), references and values matter.
+    Tags have already been normalized by the ARXML reader.
+    """
+    return (e.tag, tuple(sorted((k,v) for k,v in e.attrib.items() if k!='UUID')),
+            (e.text or '').strip(),
+            tuple((arxml_definition(c),(c.tail or '').strip()) for c in e))
 def fingerprint(root, extra=()):
     h=hashlib.sha256()
     files={p.resolve() for r in [root,*extra] if r for p in Path(r).rglob('*')}
@@ -38,13 +48,33 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     xmls=sorted(ar.rglob('*.arxml')); errors=[]; unv=[]; unsupported=[]
     if any(out==p or p in out.parents or out in p.parents for p in [ar,sr,su] if p): raise Error('Output must be separate from every input directory')
     if not xmls: raise Error('No ARXML found')
-    objects={}; loc={}; paths={}; allxml=[]
+    objects={}; loc={}; paths={}; allxml=[]; duplicates=[]
     def index(e,prefix,file):
         n=name(e); path=prefix+'/'+n if n else prefix
         if n:
-            if path in objects and objects[path].tag==e.tag and e.tag!='AR-PACKAGE': raise Error(f'Duplicate ARXML path {path}: {file}')
-            objects[path]=e; loc[path]=str(file); paths[id(e)]=path
-        for child in e: index(child,path,file)
+            previous=objects.get(path)
+            if previous is not None:
+                if previous.tag!=e.tag:
+                    reason=f'object type mismatch ({previous.tag} vs {e.tag})'
+                elif e.tag=='AR-PACKAGE':
+                    # Packages may be split across files; index every fragment's children.
+                    reason=None
+                elif arxml_definition(previous)==arxml_definition(e):
+                    duplicates.append({'path':path,'tag':e.tag,'first_file':loc[path],
+                                       'duplicate_file':str(file)})
+                    return False  # prune the repeated subtree from subsequent XML scans
+                else:
+                    reason=f'different {e.tag} definitions'
+                if reason is not None:
+                    raise Error(f'Conflicting ARXML path {path}: {reason}\n'
+                                f'First definition: {loc[path]}\n'
+                                f'Second definition: {file}')
+            else:
+                objects[path]=e; loc[path]=str(file)
+            paths[id(e)]=path
+        for child in list(e):
+            if not index(child,path,file): e.remove(child)
+        return True
     for p in xmls:
         tree=ET.parse(p).getroot()
         for e in tree.iter(): e.tag=e.tag.split('}')[-1]
@@ -243,5 +273,5 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     if not swcs or not cfiles: errors.append('No application sources')
     extras=set(map(str,sr.rglob('*.c')))-set(cfiles)
     if extras: errors.append('Unmapped C sources: '+str(sorted(extras)))
-    m={'version':1,'codegen_root':str(root),'arxml_dir':str(ar),'src_dir':str(sr),'shared_util_dir':str(su) if su else None,'fingerprint':fingerprint(root,[ar,sr,su]),'top':top,'swcs':swcs,'runnables':runnables,'signals':signals,'cells':list(cells.values()),'external_inputs':external_inputs,'external_outputs':external_outputs,'type_map':types,'periods_ms':sorted({r['period_ms'] for r in runnables if r['period_ms']}),'unverified':unv,'unsupported_rte':unsupported,'errors':sorted(set(errors)),'eoc':eoc,'c_files':sorted(set(cfiles)),'calibration':calibration,'stats':{'swcs':len(swcs),'types':len(bytype),'cells':len(cells),'runnables':len(runnables),'rte_calls':dict(counts),'interfaces':len(interfaces),'calibrations':len(calibration)}}
+    m={'version':1,'codegen_root':str(root),'arxml_dir':str(ar),'src_dir':str(sr),'shared_util_dir':str(su) if su else None,'fingerprint':fingerprint(root,[ar,sr,su]),'top':top,'swcs':swcs,'runnables':runnables,'signals':signals,'cells':list(cells.values()),'external_inputs':external_inputs,'external_outputs':external_outputs,'type_map':types,'periods_ms':sorted({r['period_ms'] for r in runnables if r['period_ms']}),'unverified':unv,'arxml_duplicates':duplicates,'unsupported_rte':unsupported,'errors':sorted(set(errors)),'eoc':[list(edge) for edge in dict.fromkeys(map(tuple,eoc))],'c_files':sorted(set(cfiles)),'calibration':calibration,'stats':{'arxml_duplicates':len(duplicates),'swcs':len(swcs),'types':len(bytype),'cells':len(cells),'runnables':len(runnables),'rte_calls':dict(counts),'interfaces':len(interfaces),'calibrations':len(calibration)}}
     out.mkdir(parents=True,exist_ok=True); dump(out/'manifest.json',m); return m
