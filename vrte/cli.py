@@ -16,6 +16,9 @@ def main():
             m=analyze(a.codegen,out,a.arxml,a.src,a.shared,a.top);print(json.dumps(m['stats'],indent=2));print('Unverified:',len(m['unverified']));
             for d in m.get('arxml_duplicates',[]):
                 print(f"ARXML duplicate ignored: {d['path']} ({d['tag']})\n  Kept: {d['first_file']}\n  Duplicate: {d['duplicate_file']}")
+            for d in m.get('port_interface_recovered',[]):print('Interface recovered:',d['subject'],d['interface'],d['source'])
+            for d in m.get('port_interface_issues',[]):print('UNVERIFIED:',d['subject'],d['reason'],d['detail'])
+            print('Port diagnostics:',out/'port_diagnostics.json')
             if m['unsupported_rte']:print(m['unsupported_rte'],file=sys.stderr);return 3
             validate(m)
         elif a.action=='generate':print('\n'.join(generate(out)))

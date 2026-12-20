@@ -2,6 +2,7 @@ from pathlib import Path
 from collections import defaultdict
 from decimal import Decimal
 from .vfb_timing import collect_vfb_edges
+from .port_interface import resolve_interface
 import hashlib, json, re, xml.etree.ElementTree as ET
 
 BASE={'boolean':'uint8_t','uint8':'uint8_t','uint16':'uint16_t','uint32':'uint32_t','uint64':'uint64_t','sint8':'int8_t','sint16':'int16_t','sint32':'int32_t','sint64':'int64_t','float32':'float','float64':'double'}
@@ -137,10 +138,13 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     def ports(e):
         d={}
         for v in e.findall('./PORTS/*'):
-            if v.tag not in ('P-PORT-PROTOTYPE','R-PORT-PROTOTYPE'): raise Error('Unsupported port: '+name(v))
-            direction=v.tag[0]; ir=txt(v,'PROVIDED-INTERFACE-TREF' if direction=='P' else 'REQUIRED-INTERFACE-TREF')
-            if ir not in interfaces: raise Error('Unsupported interface: '+ir)
-            d[name(v)]={'direction':direction,'interface':ir,'elements':interfaces[ir],'ref':paths[id(v)]}
+            path=paths.get(id(v),paths[id(e)]+'/'+name(v))
+            if v.tag not in ('P-PORT-PROTOTYPE','R-PORT-PROTOTYPE'):
+                raise Error(f'Unsupported port type {v.tag}: {path}\nARXML: {loc[paths[id(e)]]}')
+            direction=v.tag[0]
+            ir,elements,issue,inferred=resolve_interface(v,direction,interfaces,objects)
+            d[name(v)]={'direction':direction,'interface':ir,'elements':elements,'ref':path,
+                        'source':loc[path],'issue':issue,'interface_inferred':inferred}
         return d
     for p,e in objects.items():
         if e.tag=='APPLICATION-SW-COMPONENT-TYPE': atomic[p]={'type_name':name(e),'ports':ports(e),'xml':e,'source':loc[p]}
@@ -148,17 +152,31 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     used={t for c in comps.values() for t,_ in c['children'].values()}; tops=sorted(set(comps)-used)
     if top: tops=[p for p in comps if p==top or leaf(p)==top]
     if len(tops)!=1: raise Error('Select exactly one top composition: '+str(tops))
-    top=tops[0]; swcs={}; endpoints={}; graph=defaultdict(set); outgoing=defaultdict(set); composition_instances=defaultdict(list); prototype_chains={}
+    top=tops[0]; swcs={}; endpoints={}; graph=defaultdict(set); outgoing=defaultdict(set); composition_instances=defaultdict(list); prototype_chains={}; port_diagnostics=[]; inferred_ports=[]
     def connect(a,b,source):
         if a not in endpoints or b not in endpoints: raise Error('Connector endpoint missing '+str((a,b)))
         pa,pb=endpoints[a],endpoints[b]
-        if pa['interface']!=pb['interface']: raise Error('Connector interface mismatch '+str((a,b)))
+        if pa['issue'] or pb['issue']:
+            for ep,port in ((a,pa),(b,pb)):
+                if port['issue']:
+                    errors.append(f"Connected port has unresolved/unsupported interface: {ep[0] or '<top>'}.{ep[1]} | {port['ref']} | {port['issue']} | ARXML: {port['source']} | connector: {source}")
+            return  # never create an RTE link through an unresolved endpoint
+        if pa['interface']!=pb['interface']: raise Error(f"Connector interface mismatch {a} ({pa['interface']}) -> {b} ({pb['interface']}) | ARXML: {source}")
         graph[b].add(a); outgoing[a].add(b)
     def walk(t,path,ancestry,chain=()):
         if t in ancestry: raise Error('Recursive composition '+t)
         obj=atomic.get(t) or comps.get(t)
         if not obj: raise Error('Unknown component type '+t)
-        for pn,p in obj['ports'].items(): endpoints[path,pn]=p
+        for pn,p in obj['ports'].items():
+            endpoints[path,pn]=p
+            subject=(path or '<top>')+'.'+pn
+            detail=f"{p['ref']} | ARXML: {p['source']}"
+            if p['issue']:
+                diagnostic={'category':'port interface','subject':subject,'reason':p['issue'],'detail':detail,
+                            'swc':t,'port':pn,'port_ref':p['ref'],'interface':p['interface'],'source':p['source']}
+                port_diagnostics.append(diagnostic); unv.append(diagnostic)
+            elif p['interface_inferred']:
+                inferred_ports.append({'subject':subject,'port_ref':p['ref'],'interface':p['interface'],'source':p['source']})
         if t in atomic:
             swcs[path]={k:v for k,v in obj.items() if k!='xml'}; swcs[path]['type_ref']=t; prototype_chains[path]=chain; return
         composition_instances[t].append(path)
@@ -181,6 +199,9 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
                 connect(*( (b,a) if endpoints[a]['direction']=='R' else (a,b)),loc[t])
             else: raise Error('Unsupported connector '+c.tag)
     walk(top,'',[])
+    out.mkdir(parents=True,exist_ok=True)
+    dump(out/'port_diagnostics.json',{'issues':port_diagnostics,'recovered':inferred_ports,
+                                      'connected_interface_errors':list(errors)})
     def provider(ep,seen=()):
         if ep in seen: raise Error('Connector cycle '+str(ep))
         p=endpoints[ep]
@@ -200,6 +221,7 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     cells={}; mapping={}; external_inputs={}; external_outputs={}
     for ep,p in endpoints.items():
         if ep[0] not in swcs and ep[0]!='': continue
+        if p['issue']: continue  # no fake cells for untyped ports
         direction=p['direction']; owner=provider(ep); sinks=consumers(ep) if (ep[0] in swcs and direction=='P' or ep[0]=='' and direction=='R') else set()
         if owner is None: owner=('UNV_'+ep[0]+'_'+ep[1],ep[1])
         for elem,ty in p['elements'].items():
@@ -236,6 +258,9 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
             for tag,kind in [('DATA-SEND-POINTS','Write'),('DATA-RECEIVE-POINT-BY-ARGUMENTS','Read'),('DATA-READ-ACCESSS','IRead'),('DATA-WRITE-ACCESSS','IWrite')]:
                 for a in r.findall('./'+tag+'//AUTOSAR-VARIABLE-IREF'):
                     port=leaf(txt(a,'PORT-PROTOTYPE-REF')); el=leaf(txt(a,'TARGET-DATA-PROTOTYPE-REF')); rr['accesses'].append({'kind':kind,'port':port,'element':el})
+                    pp=s['ports'].get(port)
+                    if pp and pp['issue']:
+                        errors.append(f"Runnable {inst}:{rn} uses unresolved/unsupported port {pp['ref']} | {pp['issue']} | ARXML: {pp['source']}")
             for ev in obj.findall('.//EVENTS/*'):
                 if txt(ev,'START-ON-EVENT-REF')!=rr['ref']: continue
                 rr['has_event']=True
@@ -275,7 +300,12 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
                 for port in sorted(s['ports'],key=len,reverse=True):
                     if tail.startswith(port+'_') and tail[len(port)+1:] in s['ports'][port]['elements']:
                         match=(port,tail[len(port)+1:]); break
-                if not match: errors.append(f'Unresolved RTE {call} {p}:{line}'); unv.append({'category':'RTE','subject':call,'reason':'No ARXML port/element','detail':f'{p}:{line}'}); continue
+                if not match:
+                    issues=[pp for port,pp in s['ports'].items() if tail.startswith(port+'_') and pp['issue']]
+                    detail='; '.join(f"{pp['ref']} | {pp['issue']} | ARXML: {pp['source']}" for pp in issues)
+                    errors.append(f'Unresolved RTE {call} {p}:{line}'+(' | '+detail if detail else ''))
+                    unv.append({'category':'RTE','subject':call,'reason':detail or 'No ARXML port/element','detail':f'{p}:{line}'})
+                    continue
                 port,el=match; pp=s['ports'][port]; k=mapping[inst,port,el]; c=cells[k]
                 if shape!={'Read':'ptr','Write':'value','IRead':'none'}[kind] or pp['direction']!=('P' if kind=='Write' else 'R'): errors.append('RTE shape/direction mismatch '+call); continue
                 if rr is None:
@@ -294,5 +324,5 @@ def analyze(root, out, arxml=None, src=None, shared=None, top=None):
     if not swcs or not cfiles: errors.append('No application sources')
     extras=set(map(str,sr.rglob('*.c')))-set(cfiles)
     if extras: errors.append('Unmapped C sources: '+str(sorted(extras)))
-    m={'version':1,'codegen_root':str(root),'arxml_dir':str(ar),'src_dir':str(sr),'shared_util_dir':str(su) if su else None,'fingerprint':fingerprint(root,[ar,sr,su]),'top':top,'swcs':swcs,'runnables':runnables,'signals':signals,'cells':list(cells.values()),'external_inputs':external_inputs,'external_outputs':external_outputs,'type_map':types,'periods_ms':sorted({r['period_ms'] for r in runnables if r['period_ms']}),'unverified':unv,'arxml_duplicates':duplicates,'arxml_vfb_fragments':vfb_merges,'vfb_eoc_edges':vfb_edges,'unsupported_rte':unsupported,'errors':sorted(set(errors)),'eoc':[list(edge) for edge in dict.fromkeys(map(tuple,eoc))],'c_files':sorted(set(cfiles)),'calibration':calibration,'stats':{'arxml_duplicates':len(duplicates),'vfb_timing_fragments':len(vfb_fragments),'vfb_eoc_edges':len(vfb_edges),'swcs':len(swcs),'types':len(bytype),'cells':len(cells),'runnables':len(runnables),'rte_calls':dict(counts),'interfaces':len(interfaces),'calibrations':len(calibration)}}
+    m={'version':1,'codegen_root':str(root),'arxml_dir':str(ar),'src_dir':str(sr),'shared_util_dir':str(su) if su else None,'fingerprint':fingerprint(root,[ar,sr,su]),'top':top,'swcs':swcs,'runnables':runnables,'signals':signals,'cells':list(cells.values()),'external_inputs':external_inputs,'external_outputs':external_outputs,'type_map':types,'periods_ms':sorted({r['period_ms'] for r in runnables if r['period_ms']}),'unverified':unv,'arxml_duplicates':duplicates,'arxml_vfb_fragments':vfb_merges,'port_interface_issues':port_diagnostics,'port_interface_recovered':inferred_ports,'vfb_eoc_edges':vfb_edges,'unsupported_rte':unsupported,'errors':sorted(set(errors)),'eoc':[list(edge) for edge in dict.fromkeys(map(tuple,eoc))],'c_files':sorted(set(cfiles)),'calibration':calibration,'stats':{'port_interface_issues':len(port_diagnostics),'port_interface_recovered':len(inferred_ports),'arxml_duplicates':len(duplicates),'vfb_timing_fragments':len(vfb_fragments),'vfb_eoc_edges':len(vfb_edges),'swcs':len(swcs),'types':len(bytype),'cells':len(cells),'runnables':len(runnables),'rte_calls':dict(counts),'interfaces':len(interfaces),'calibrations':len(calibration)}}
     out.mkdir(parents=True,exist_ok=True); dump(out/'manifest.json',m); return m

@@ -88,14 +88,26 @@ class Window(QMainWindow):
                     log(f"ARXML duplicate ignored: {d['path']} ({d['tag']})\n  Kept: {d['first_file']}\n  Duplicate: {d['duplicate_file']}")
                 for d in m.get('arxml_vfb_fragments',[]):
                     log(f"VFB timing fragment retained: {d['path']}\n  First: {d['first_file']}\n  Fragment: {d['fragment_file']}")
+                for d in m.get('port_interface_recovered',[]):
+                    log(f"Interface recovered: {d['subject']} -> {d['interface']} | ARXML: {d['source']}")
                 for u in m['unverified']:log('UNVERIFIED '+u['subject']+' — '+u['reason']+' | '+u.get('detail',''))
-                validate(m)
+                log('Port diagnostics: '+str(out/'port_diagnostics.json'))
+                for err in m['errors']:log('ERROR '+err)
+                for api in m['unsupported_rte']:log('UNSUPPORTED RTE '+str(api))
+                if stage=='all':validate(m)
             if stage in ('generate','all'):
                 log('Generating Virtual RTE and scheduler…');
                 for line in generate(out):log('WARNING '+line)
             if stage in ('build','all'):log('Executable: '+str(build(out,True,log)))
             return load(out)
-        def done(m):self.state.setText('●  '+stage.title()+' completed');self.set_manifest(m);self.statusBar().showMessage('Stage complete. Check schedule warnings before comparing to vehicle.')
+        def done(m):
+            self.set_manifest(m)
+            if stage=='analyze' and (m['errors'] or m['unsupported_rte']):
+                self.state.setText('●  Analyze completed with errors')
+                self.statusBar().showMessage('Build blocked: check the build log and port_diagnostics.json.')
+            else:
+                self.state.setText('●  '+stage.title()+' completed')
+                self.statusBar().showMessage('Stage complete. Check schedule warnings before comparing to vehicle.')
         self.background(task,done,self.buildlog)
     def set_manifest(self,m):
         self.summary.setText(f"SWCs {len(m['swcs'])}     •     Runnables {len(m['runnables'])}     •     Cells {len(m['cells'])}     •     Unverified {len(m['unverified'])}");self.model=Cells(m['cells']);self.proxy.setSourceModel(self.model)

@@ -157,3 +157,97 @@ def test_vfb_cycle(sample):
     m=analyze(r,o)
     assert len(m['vfb_eoc_edges'])==2
     with pytest.raises(Error,match='Cyclic EOC'):generate(o)
+
+def edit_demo_port(root, swc, port_name, edit):
+    import xml.etree.ElementTree as ET
+    file=root/'arxml/demo.arxml'
+    tree=ET.parse(file)
+    # Namespace normalization is equivalent to the analyzer's input handling.
+    for e in tree.iter(): e.tag=e.tag.split('}')[-1]
+    obj=next(e for e in tree.iter() if e.tag=='APPLICATION-SW-COMPONENT-TYPE' and e.findtext('SHORT-NAME')==swc)
+    parent=obj.find('PORTS')
+    port=next((p for p in parent if p.findtext('SHORT-NAME')==port_name),None)
+    edit(tree,parent,port)
+    tree.write(file,encoding='utf-8',xml_declaration=True)
+    return file
+
+def test_unused_missing_interface(sample):
+    import xml.etree.ElementTree as ET
+    r,o=sample
+    file=edit_demo_port(r,'Producer','Unused',lambda tree,parent,port:parent.append(ET.fromstring('<P-PORT-PROTOTYPE><SHORT-NAME>Unused</SHORT-NAME></P-PORT-PROTOTYPE>')))
+    before=file.read_bytes()
+    m=analyze(r,o)
+    assert not m['errors'] and len(m['cells'])==4
+    d=m['port_interface_issues'][0]
+    assert d['port_ref']=='/Demo/Producer/Unused' and d['source']==str(file)
+    assert 'Missing PROVIDED-INTERFACE-TREF' in d['reason']
+    assert json.loads((o/'port_diagnostics.json').read_text())['issues']==m['port_interface_issues']
+    assert file.read_bytes()==before
+    generate(o)
+
+def test_missing_connected_interface_blocks(sample):
+    r,o=sample
+    file=edit_demo_port(r,'Producer','Feedback',lambda tree,parent,port:port.remove(port.find('PROVIDED-INTERFACE-TREF')))
+    m=analyze(r,o)
+    assert any('Connected port has unresolved/unsupported interface' in x and '/Demo/Producer/Feedback' in x and str(file) in x for x in m['errors'])
+    assert any('Unresolved RTE' in x and '/Demo/Producer/Feedback' in x for x in m['errors'])
+    with pytest.raises(Error,match='Connected port'):generate(o)
+
+@pytest.mark.parametrize('swc,port_name,field,comspec',[
+    ('Producer','Feedback','PROVIDED-INTERFACE-TREF','PROVIDED-COM-SPECS'),
+    ('Producer','External_In','REQUIRED-INTERFACE-TREF','REQUIRED-COM-SPECS')])
+def test_explicit_comspec_recovers_interface(sample,swc,port_name,field,comspec):
+    import xml.etree.ElementTree as ET
+    r,o=sample
+    def edit(tree,parent,port):
+        port.remove(port.find(field))
+        port.append(ET.fromstring(f'<{comspec}><NONQUEUED-COM-SPEC><DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/Demo/Data/Value</DATA-ELEMENT-REF></NONQUEUED-COM-SPEC></{comspec}>'))
+    edit_demo_port(r,swc,port_name,edit)
+    m=analyze(r,o)
+    assert not m['errors'] and len(m['cells'])==4
+    assert m['port_interface_recovered'][0]['interface']=='/Demo/Data'
+    generate(o);build(o,log=lambda _:None)
+    assert run_test(o,json.loads((DEMO/'testcases.json').read_text())[0])['status']=='PASS'
+
+def test_no_inference_from_bad_reference(sample):
+    import xml.etree.ElementTree as ET
+    r,o=sample
+    def edit(tree,parent,port):
+        port.remove(port.find('PROVIDED-INTERFACE-TREF'))
+        port.append(ET.fromstring('<PROVIDED-COM-SPECS><NONQUEUED-COM-SPEC><DATA-ELEMENT-REF>/Demo/Data/Missing</DATA-ELEMENT-REF></NONQUEUED-COM-SPEC></PROVIDED-COM-SPECS>'))
+    edit_demo_port(r,'Producer','Feedback',edit)
+    m=analyze(r,o)
+    assert not m['port_interface_recovered']
+    assert 'unresolved data-element reference' in m['port_interface_issues'][0]['reason']
+    with pytest.raises(Error):generate(o)
+
+def test_unsupported_interface_type_diagnostic(sample):
+    import xml.etree.ElementTree as ET
+    r,o=sample
+    def edit(tree,parent,port):
+        tree.find('.//ELEMENTS').append(ET.fromstring('<CLIENT-SERVER-INTERFACE><SHORT-NAME>Service</SHORT-NAME></CLIENT-SERVER-INTERFACE>'))
+        parent.append(ET.fromstring('<R-PORT-PROTOTYPE><SHORT-NAME>UnusedService</SHORT-NAME><REQUIRED-INTERFACE-TREF DEST="CLIENT-SERVER-INTERFACE">/Demo/Service</REQUIRED-INTERFACE-TREF></R-PORT-PROTOTYPE>'))
+    edit_demo_port(r,'Producer','UnusedService',edit)
+    m=analyze(r,o)
+    assert not m['errors']
+    assert m['port_interface_issues'][0]['reason']=='Unsupported interface type: CLIENT-SERVER-INTERFACE'
+    generate(o)
+
+def test_missing_interface_used_by_runnable_blocks(sample):
+    import xml.etree.ElementTree as ET
+    r,o=sample
+    def edit(tree,parent,port):
+        parent.append(ET.fromstring('<R-PORT-PROTOTYPE><SHORT-NAME>Unbound</SHORT-NAME></R-PORT-PROTOTYPE>'))
+        runnable=next(e for e in tree.iter('RUNNABLE-ENTITY') if e.findtext('SYMBOL')=='Producer_Run')
+        runnable.append(ET.fromstring('<DATA-RECEIVE-POINT-BY-ARGUMENTS><VARIABLE-ACCESS><AUTOSAR-VARIABLE-IREF><PORT-PROTOTYPE-REF>/Demo/Producer/Unbound</PORT-PROTOTYPE-REF><TARGET-DATA-PROTOTYPE-REF>/Demo/Data/Value</TARGET-DATA-PROTOTYPE-REF></AUTOSAR-VARIABLE-IREF></VARIABLE-ACCESS></DATA-RECEIVE-POINT-BY-ARGUMENTS>'))
+    edit_demo_port(r,'Producer','Unbound',edit)
+    m=analyze(r,o)
+    assert any('uses unresolved/unsupported port' in x for x in m['errors'])
+    with pytest.raises(Error):generate(o)
+
+def test_dest_mismatch_blocks_connected_port(sample):
+    r,o=sample
+    edit_demo_port(r,'Producer','Feedback',lambda tree,parent,port:port.find('PROVIDED-INTERFACE-TREF').set('DEST','CLIENT-SERVER-INTERFACE'))
+    m=analyze(r,o)
+    assert 'DEST mismatch' in m['port_interface_issues'][0]['reason']
+    with pytest.raises(Error):generate(o)
